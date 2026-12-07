@@ -16,11 +16,13 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode.app
 
-      - name: Install xcpretty
-        run: gem install xcpretty --quiet
+      - name: Show schemes
+        run: |
+          xcodebuild -project ThreeOneOSFive.xcodeproj -list
 
       - name: Build Archive
         run: |
+          set -o pipefail
           xcodebuild archive \
             -project ThreeOneOSFive.xcodeproj \
             -scheme ThreeOneOSFive \
@@ -30,24 +32,32 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            PRODUCT_NAME=OWEN \
-            | xcpretty
+            PRODUCT_NAME=OWEN 2>&1 | tee build.log
+          
+          echo "--- Archive check ---"
+          ls "$GITHUB_WORKSPACE/build/" || echo "build dir empty"
 
       - name: Package IPA
         run: |
           ARCHIVE="$GITHUB_WORKSPACE/build/OWEN.xcarchive"
-          echo "Archive contents:"
-          ls "$ARCHIVE/Products/Applications/" || true
 
-          APP_PATH=$(find "$ARCHIVE" -name "*.app" -maxdepth 4 | head -1)
-          echo "Found app: $APP_PATH"
+          echo "=== Archive tree ==="
+          find "$ARCHIVE" -maxdepth 4 || echo "archive missing"
+
+          APP_PATH=$(find "$ARCHIVE" -name "*.app" -maxdepth 5 | head -1)
+          echo "App path: $APP_PATH"
+
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app not found in archive"
+            exit 1
+          fi
 
           mkdir -p "$GITHUB_WORKSPACE/build/ipa/Payload"
           cp -r "$APP_PATH" "$GITHUB_WORKSPACE/build/ipa/Payload/OWEN.app"
 
           cd "$GITHUB_WORKSPACE/build/ipa"
           zip -rq "$GITHUB_WORKSPACE/build/OWEN-unsigned.ipa" Payload/
-          echo "IPA size: $(du -sh $GITHUB_WORKSPACE/build/OWEN-unsigned.ipa | cut -f1)"
+          echo "IPA: $(du -sh $GITHUB_WORKSPACE/build/OWEN-unsigned.ipa | cut -f1)"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
@@ -55,6 +65,13 @@ jobs:
           name: OWEN-unsigned-${{ github.run_number }}
           path: ${{ github.workspace }}/build/OWEN-unsigned.ipa
           retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: build.log
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
