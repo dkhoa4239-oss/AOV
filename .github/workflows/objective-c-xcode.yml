@@ -16,35 +16,8 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode.app
 
-      - name: Import Certificate
-        env:
-          CERTIFICATE_BASE64: ${{ secrets.CERTIFICATE_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-        run: |
-          # Tạo keychain tạm
-          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
-          security set-keychain-settings -t 3600 -u build.keychain
-
-          # Import cert .p12
-          echo "$CERTIFICATE_BASE64" | base64 --decode > cert.p12
-          security import cert.p12 \
-            -k build.keychain \
-            -P "$CERTIFICATE_PASSWORD" \
-            -T /usr/bin/codesign
-          security set-key-partition-list \
-            -S apple-tool:,apple: \
-            -s -k "$KEYCHAIN_PASSWORD" build.keychain
-
-      - name: Import Provisioning Profile
-        env:
-          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
-        run: |
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode \
-            > ~/Library/MobileDevice/Provisioning\ Profiles/owen.mobileprovision
+      - name: Install xcpretty
+        run: gem install xcpretty --quiet
 
       - name: Build Archive
         run: |
@@ -52,64 +25,48 @@ jobs:
             -project ThreeOneOSFive.xcodeproj \
             -scheme ThreeOneOSFive \
             -configuration Release \
-            -archivePath build/OWEN.xcarchive \
+            -archivePath $RUNNER_TEMP/OWEN.xcarchive \
             -destination "generic/platform=iOS" \
-            CODE_SIGN_STYLE=Manual \
-            PROVISIONING_PROFILE_SPECIFIER="owen" \
-            CODE_SIGN_IDENTITY="iPhone Distribution" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
             PRODUCT_NAME=OWEN \
             | xcpretty
 
-      - name: Export IPA
+      - name: Package IPA
         run: |
-          cat > ExportOptions.plist << 'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>enterprise</string>
-            <key>teamID</key>
-            <string>TEAM_ID_PLACEHOLDER</string>
-            <key>signingStyle</key>
-            <string>manual</string>
-            <key>provisioningProfiles</key>
-            <dict>
-              <key>com.apple.mobile.MobileHouseArrest</key>
-              <string>owen</string>
-            </dict>
-            <key>stripSwiftSymbols</key>
-            <true/>
-            <key>compileBitcode</key>
-            <false/>
-          </dict>
-          </plist>
-          PLIST
+          APP_PATH=$(find $RUNNER_TEMP/OWEN.xcarchive \
+            -name "*.app" -maxdepth 4 | head -1)
+          echo "Found app: $APP_PATH"
 
-          # Điền team ID thật
-          sed -i '' "s/TEAM_ID_PLACEHOLDER/${{ secrets.TEAM_ID }}/" ExportOptions.plist
+          mkdir -p $RUNNER_TEMP/ipa/Payload
+          cp -r "$APP_PATH" $RUNNER_TEMP/ipa/Payload/OWEN.app
 
-          xcodebuild -exportArchive \
-            -archivePath build/OWEN.xcarchive \
-            -exportOptionsPlist ExportOptions.plist \
-            -exportPath build/ipa \
-            | xcpretty
+          cd $RUNNER_TEMP/ipa
+          zip -rq ../OWEN-unsigned.ipa Payload/
+          echo "IPA size: $(du -sh ../OWEN-unsigned.ipa | cut -f1)"
 
-      - name: Upload IPA Artifact
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: OWEN-${{ github.run_number }}
-          path: build/ipa/*.ipa
+          name: OWEN-unsigned-${{ github.run_number }}
+          path: ${{ runner.temp }}/OWEN-unsigned.ipa
           retention-days: 30
 
       - name: Create Release
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: OWEN Build ${{ github.run_number }}
-          files: build/ipa/*.ipa
+          tag_name: v1.0.${{ github.run_number }}
+          name: OWEN v1.0.${{ github.run_number }}
+          body: |
+            ## OWEN Build ${{ github.run_number }}
+            
+            **Unsigned IPA** — resign bằng eSign trước khi cài.
+            
+            ### Cách cài:
+            1. Download file `.ipa` bên dưới
+            2. Mở eSign → chọn IPA → Sign → Install
+          files: ${{ runner.temp }}/OWEN-unsigned.ipa
           draft: false
-          prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
