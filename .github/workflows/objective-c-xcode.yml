@@ -25,7 +25,7 @@ jobs:
             -project ThreeOneOSFive.xcodeproj \
             -scheme ThreeOneOSFive \
             -configuration Release \
-            -archivePath $RUNNER_TEMP/OWEN.xcarchive \
+            -archivePath "$GITHUB_WORKSPACE/build/OWEN.xcarchive" \
             -destination "generic/platform=iOS" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
@@ -35,22 +35,25 @@ jobs:
 
       - name: Package IPA
         run: |
-          APP_PATH=$(find $RUNNER_TEMP/OWEN.xcarchive \
-            -name "*.app" -maxdepth 4 | head -1)
+          ARCHIVE="$GITHUB_WORKSPACE/build/OWEN.xcarchive"
+          echo "Archive contents:"
+          ls "$ARCHIVE/Products/Applications/" || true
+
+          APP_PATH=$(find "$ARCHIVE" -name "*.app" -maxdepth 4 | head -1)
           echo "Found app: $APP_PATH"
 
-          mkdir -p $RUNNER_TEMP/ipa/Payload
-          cp -r "$APP_PATH" $RUNNER_TEMP/ipa/Payload/OWEN.app
+          mkdir -p "$GITHUB_WORKSPACE/build/ipa/Payload"
+          cp -r "$APP_PATH" "$GITHUB_WORKSPACE/build/ipa/Payload/OWEN.app"
 
-          cd $RUNNER_TEMP/ipa
-          zip -rq ../OWEN-unsigned.ipa Payload/
-          echo "IPA size: $(du -sh ../OWEN-unsigned.ipa | cut -f1)"
+          cd "$GITHUB_WORKSPACE/build/ipa"
+          zip -rq "$GITHUB_WORKSPACE/build/OWEN-unsigned.ipa" Payload/
+          echo "IPA size: $(du -sh $GITHUB_WORKSPACE/build/OWEN-unsigned.ipa | cut -f1)"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: OWEN-unsigned-${{ github.run_number }}
-          path: ${{ runner.temp }}/OWEN-unsigned.ipa
+          path: ${{ github.workspace }}/build/OWEN-unsigned.ipa
           retention-days: 30
 
       - name: Create Release
@@ -60,13 +63,10 @@ jobs:
           name: OWEN v1.0.${{ github.run_number }}
           body: |
             ## OWEN Build ${{ github.run_number }}
-            
             **Unsigned IPA** — resign bằng eSign trước khi cài.
-            
-            ### Cách cài:
-            1. Download file `.ipa` bên dưới
-            2. Mở eSign → chọn IPA → Sign → Install
-          files: ${{ runner.temp }}/OWEN-unsigned.ipa
+            1. Download file `.ipa`
+            2. eSign → import → Sign → Install
+          files: ${{ github.workspace }}/build/OWEN-unsigned.ipa
           draft: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
